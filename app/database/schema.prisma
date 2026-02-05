@@ -1,0 +1,23 @@
+// schema.prisma (Conceptual)
+model User {
+  id        String     @id @default(uuid())
+  email     String     @unique
+  projects  Project[]
+  tier      String     @default("free") // free, pro, enterprise
+}
+
+model Project {
+  id           String    @id @default(uuid())
+  userId       String
+  title        String
+  targetValue  Int
+  currentValue Int
+  insights     Insight[]
+}
+
+model Insight {
+  id        String   @id @default(uuid())
+  projectId String
+  content   String
+  createdAt DateTime @default(now())
+}
