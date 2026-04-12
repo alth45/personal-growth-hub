@@ -25,31 +25,30 @@ export async function publishInsight(id: string) {
     return { success: true };
 }
 
-// FORK (STEAL) INSIGHT
+// SESUDAH
 export async function forkInsight(originalInsight: any) {
     const { userId } = await auth();
     if (!userId) return { success: false, message: "Login dulu bro" };
 
-    // 1. Cek jangan fork punya sendiri
     if (originalInsight.user_id === userId) {
         return { success: false, message: "Ini insight lu sendiri, bro." };
     }
 
-    // 1. Duplikat ke tabel insights punya user sendiri
     const { error } = await supabase.from('insights').insert({
-        user_id: userId, // Punya kita sekarang
+        user_id: userId,
         title: `(Fork) ${originalInsight.title}`,
         content: originalInsight.content,
         tags: originalInsight.tags || [],
-        project_id: null // Masuk ke general dulu (Uncategorized)
+        project_id: null
     });
 
     if (error) return { success: false, message: error.message };
 
-    // 2. Tambah counter forks di insight asli (Apresiasi ke penulis asli)
-    await supabase.rpc('increment_forks', { row_id: originalInsight.id });
-    // *Note: Kalau RPC ribet, bisa pakai update biasa:
-    await supabase.from('insights').update({ forks_count: (originalInsight.forks_count || 0) + 1 }).eq('id', originalInsight.id);
+    // HAPUS rpc, pakai manual update SAJA
+    await supabase
+        .from('insights')
+        .update({ forks_count: (originalInsight.forks_count || 0) + 1 })
+        .eq('id', originalInsight.id);
 
     return { success: true };
 }
@@ -67,11 +66,11 @@ export async function getPublicStream() {
 }
 
 // --- RESONATE (LIKE) ---
+// SESUDAH
 export async function toggleResonate(insightId: string) {
     const { userId } = await auth();
     if (!userId) return { success: false };
 
-    // Cek udah like belum?
     const { data } = await supabase
         .from('insight_resonates')
         .select('*')
@@ -79,16 +78,29 @@ export async function toggleResonate(insightId: string) {
         .eq('insight_id', insightId)
         .single();
 
+    // Ambil current count dulu
+    const { data: insight } = await supabase
+        .from('insights')
+        .select('resonates_count')
+        .eq('id', insightId)
+        .single();
+
+    const currentCount = insight?.resonates_count || 0;
+
     if (data) {
-        // Kalau udah, berarti UNLIKE
+        // UNLIKE
         await supabase.from('insight_resonates').delete().eq('id', data.id);
-        await supabase.rpc('decrement_resonates', { row_id: insightId }); // Perlu buat fungsi RPC di SQL atau update manual
-        // Manual update fallback:
-        // await supabase.from('insights').update({ resonates_count: current - 1 }).eq('id', insightId);
+        await supabase
+            .from('insights')
+            .update({ resonates_count: Math.max(0, currentCount - 1) })
+            .eq('id', insightId);
     } else {
-        // Kalau belum, berarti LIKE
+        // LIKE
         await supabase.from('insight_resonates').insert({ user_id: userId, insight_id: insightId });
-        await supabase.rpc('increment_resonates', { row_id: insightId });
+        await supabase
+            .from('insights')
+            .update({ resonates_count: currentCount + 1 })
+            .eq('id', insightId);
     }
 
     return { success: true };

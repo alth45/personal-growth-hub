@@ -6,7 +6,9 @@ import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInte
 import { id } from 'date-fns/locale'; // Bahasa Indonesia
 import { Calendar as CalIcon, ChevronLeft, ChevronRight, Plus, CheckCircle, Circle, Trash2, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ConfirmProvider, useConfirm } from '../components/ui/ConfirmProvider';
+import { useConfirm } from '../components/ui/ConfirmProvider'; // hapus ConfirmProvider
+import { lastDayOfMonth } from 'date-fns';
+
 
 export default function PlannerPage() {
     const [currentDate, setCurrentDate] = useState(new Date());
@@ -43,15 +45,14 @@ export default function PlannerPage() {
         setIsModalOpen(true);
     };
 
-    const handleSavePlan = async () => {
-        if (!selectedDate || !newPlanTitle) return;
-        // Format date ke YYYY-MM-DD (tanpa jam biar aman zona waktu)
-        const dateStr = format(selectedDate, 'yyyy-MM-dd');
-        await addStudyPlan(newPlanTitle, dateStr);
-        setNewPlanTitle('');
-        setIsModalOpen(false);
-        loadPlans();
-    };
+  const handleSavePlan = async () => {
+      if (!selectedDate || !newPlanTitle) return;
+      const dateStr = format(selectedDate, 'yyyy-MM-dd');
+      await addStudyPlan(newPlanTitle, dateStr);
+      setNewPlanTitle('');
+      setIsModalOpen(false);
+      loadPlans();
+  };
 
     const handleToggle = async (e: any, p: any) => {
         e.stopPropagation();

@@ -16,7 +16,7 @@ export default function AnalyticsPage() {
             if (data.error) {
                 alert(data.error);
             } else {
-                setReport(data);
+                setReport(data.data);
             }
         } catch (e) {
             alert("Terjadi kesalahan.");

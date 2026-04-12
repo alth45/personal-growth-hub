@@ -7,9 +7,11 @@ export async function getStudyPlans(month: number, year: number) {
     const { userId } = await auth();
     if (!userId) return [];
 
-    // Format tanggal awal & akhir bulan buat filter query
     const startDate = `${year}-${String(month + 1).padStart(2, '0')}-01`;
-    const endDate = `${year}-${String(month + 1).padStart(2, '0')}-31`; // Kasar aja, SQL pinter kok
+
+    // Hitung hari terakhir bulan dengan benar
+    const lastDay = new Date(year, month + 1, 0).getDate();
+    const endDate = `${year}-${String(month + 1).padStart(2, '0')}-${lastDay}`;
 
     const { data } = await supabase
         .from('study_plans')

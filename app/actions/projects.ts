@@ -14,43 +14,91 @@ type ActionResponse = {
     data?: any;
 };
 
+// export async function createProject(formData: {
+//     title: string;
+//     description: string;
+//     target_type: string;
+//     target_value: number;
+// }): Promise<ActionResponse> {
+//     try {
+//         // 1. Ambil User ID Asli
+//         const { userId } = await auth();
+//
+//         if (!userId) {
+//             return { success: false, message: "Unauthorized: Harap login dulu" };
+//         }
+//
+//         if (!formData.title || formData.title.trim() === "") {
+//             return { success: false, message: "Judul project tidak boleh kosong" };
+//         }
+//
+//         // Validate title length
+//         if (formData.title.length > 100) {
+//             return { success: false, message: "Judul project terlalu panjang (max 100 karakter)" };
+//         }
+//
+//         // 2. Insert pakai userId asli
+//         const { data, error } = await supabase
+//             .from('projects')
+//             .insert([
+//                 {
+//                     title: formData.title.trim(),
+//                     description: formData.description.trim(),
+//                     target_type: formData.target_type,
+//                     target_value: Number(formData.target_value),
+//                     user_id: userId,
+//                     current_value: 0,
+//                     status: 'ongoing'
+//                 }
+//             ])
+//             .select()
+//             .single();
+//
+//         if (error) {
+//             console.error("Supabase Error (createProject):", error.message);
+//             return { success: false, message: error.message };
+//         }
+//
+//         // 3. Add XP reward
+//         await addXp(userId, XP_REWARDS.CREATE_PROJECT);
+//
+//         // 4. Revalidate
+//         revalidatePath('/');
+//
+//         return { success: true, data, message: "Project berhasil dibuat!" };
+//
+//     } catch (err) {
+//         console.error("Server Error:", err);
+//         return { success: false, message: "Terjadi kesalahan pada server" };
+//     }
+// }
+
+// SESUDAH
 export async function createProject(formData: {
     title: string;
     description: string;
     target_type: string;
     target_value: number;
-}): Promise<ActionResponse> {
+}) {
+    const { userId } = await auth();
+    if (!userId) return { success: false, message: "Unauthorized: Harap login dulu" };
+
     try {
-        // 1. Ambil User ID Asli
-        const { userId } = await auth();
-
-        if (!userId) {
-            return { success: false, message: "Unauthorized: Harap login dulu" };
-        }
-
-        if (!formData.title || formData.title.trim() === "") {
+        if (!formData.title) {
             return { success: false, message: "Judul project tidak boleh kosong" };
         }
 
-        // Validate title length
-        if (formData.title.length > 100) {
-            return { success: false, message: "Judul project terlalu panjang (max 100 karakter)" };
-        }
-
-        // 2. Insert pakai userId asli
         const { data, error } = await supabase
             .from('projects')
-            .insert([
-                {
-                    title: formData.title.trim(),
-                    description: formData.description.trim(),
-                    target_type: formData.target_type,
-                    target_value: Number(formData.target_value),
-                    user_id: userId,
-                    current_value: 0,
-                    status: 'ongoing'
-                }
-            ])
+            .insert([{
+                title: formData.title,
+                description: formData.description,
+                target_type: formData.target_type,
+                target_value: Number(formData.target_value),
+                user_id: userId,
+                current_value: 0,
+                status: 'ongoing'
+            }])
             .select()
             .single();
 
@@ -59,13 +107,10 @@ export async function createProject(formData: {
             return { success: false, message: error.message };
         }
 
-        // 3. Add XP reward
-        await addXp(userId, XP_REWARDS.CREATE_PROJECT);
+        await addXp(userId, 50);
 
-        // 4. Revalidate
         revalidatePath('/');
-
-        return { success: true, data, message: "Project berhasil dibuat!" };
+        return { success: true, data };
 
     } catch (err) {
         console.error("Server Error:", err);
@@ -89,6 +134,7 @@ export async function addInsight(projectId: string, title: string, content: stri
             .insert([
                 {
                     project_id: projectId,
+                    user_id:userId,
                     title: title.trim() !== "" ? title.trim() : "Quick Note",
                     content: content.trim()
                 }
@@ -327,6 +373,7 @@ export async function addQuickInsight(projectId: string, content: string): Promi
             .from('insights')
             .insert([{
                 project_id: projectId,
+                user_id:userId,
                 title: null,
                 content: content.trim()
             }]);
@@ -362,6 +409,7 @@ export async function addJournalInsight(projectId: string, title: string, conten
             .from('insights')
             .insert([{
                 project_id: projectId,
+                user_id:userId,
                 title: title.trim(),
                 content: content.trim()
             }]);

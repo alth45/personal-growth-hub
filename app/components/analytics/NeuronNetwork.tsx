@@ -1,18 +1,25 @@
 "use client"
 import { motion } from 'framer-motion';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Info, X, Zap } from 'lucide-react';
 
 export default function NeuronNetwork({ data }: { data: any }) {
     const [selectedNode, setSelectedNode] = useState<any>(null);
 
     // Fungsi acak posisi biar keliatan kayak jaringan saraf organik
-    const nodes = data.nodes.map((node: any, i: number) => ({
-        ...node,
-        x: Math.random() * 80 + 10, // 10% - 90% lebar
-        y: Math.random() * 70 + 15, // 15% - 85% tinggi
-    }));
+    // const nodes = data.nodes.map((node: any, i: number) => ({
+    //     ...node,
+    //     x: Math.random() * 80 + 10, // 10% - 90% lebar
+    //     y: Math.random() * 70 + 15, // 15% - 85% tinggi
+    // }));
 
+    const nodes = useMemo(()=>
+      data.nodes.map((node:any)=>({
+        ...node,
+        x: Math.random() * 80 + 10,
+        y: Math.random() * 80 + 15
+      })),
+    [data.nodes]);
     return (
         <div className="relative w-full h-[500px] bg-zinc-950 rounded-3xl overflow-hidden border border-zinc-800 shadow-2xl">
             {/* Background Grid Efek Digital */}
