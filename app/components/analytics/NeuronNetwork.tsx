@@ -20,6 +20,8 @@ export default function NeuronNetwork({ data }: { data: any }) {
         y: Math.random() * 80 + 15
       })),
     [data.nodes]);
+
+    
     return (
         <div className="relative w-full h-[500px] bg-zinc-950 rounded-3xl overflow-hidden border border-zinc-800 shadow-2xl">
             {/* Background Grid Efek Digital */}

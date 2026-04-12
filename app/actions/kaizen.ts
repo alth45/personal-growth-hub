@@ -54,7 +54,7 @@ export async function getDailyQuests() {
     const prompt = `
     Buatkan 3 Misi Harian (Daily Quests) untuk user RPG Coding App ini.
     Konteks User: ${userContext}
-    
+
     Format Misi:
     1. Easy: Tugas simpel (Review/Quiz).
     2. Medium: Tugas menulis (Insight).
@@ -114,82 +114,94 @@ export async function updateQuestProgress(type: string, amount: number = 1) {
     if (!quests) return;
 
     for (const quest of quests) {
-        const newCount = quest.current_count + amount;
-        const isFinished = newCount >= quest.target_count;
+        // const newCount = quest.current_count + amount;
+        // const isFinished = newCount >= quest.target_count;
+        //
+        // await supabase.from('daily_quests').update({
+        //     current_count: newCount,
+        //     is_completed: isFinished
+        // }).eq('id', quest.id);
+          const newCount = Math.min(
+          quest.current_count + amount,
+          quest.target_count  // <-- gak akan lebih dari target
+      );
+      const isFinished = newCount >= quest.target_count;
 
-        await supabase.from('daily_quests').update({
-            current_count: newCount,
-            is_completed: isFinished
-        }).eq('id', quest.id);
+      await supabase.from('daily_quests').update({
+          current_count: newCount,
+          is_completed: isFinished
+      }).eq('id', quest.id);
     }
 
     revalidatePath('/kaizen');
 }
 
 // 3. CLAIM REWARD
+// SESUDAH
 export async function claimQuestReward(questId: string) {
     const { userId } = await auth();
     if (!userId) return { success: false };
 
-    // --- PROTEKSI SPAM CLAIM (Anti Glitch) ---
-    // Mencegah user klik tombol claim 2x dengan cepat
     const { success } = await ratelimit.limit(`claim_quest_${userId}`);
     if (!success) return { success: false };
-    // ----------------------------------------
 
-    // Validasi quest
-    const { data: quest } = await supabase.from('daily_quests').select('*').eq('id', questId).single();
+    const { data: quest } = await supabase
+        .from('daily_quests')
+        .select('*')
+        .eq('id', questId)
+        .single();
+
     if (!quest || !quest.is_completed || quest.is_claimed) return { success: false };
 
-    // 1. Tambah Gems
     const currentGems = await getUserGems();
-    await supabase.from('profiles').update({ gems: currentGems + quest.reward_gems }).eq('user_id', userId);
 
-    // 2. Tambah XP ke Profile/Daruma (Opsional, kita simulasi aja)
-    // ... logic tambah xp ...
+    await supabase
+        .from('profiles')
+        .update({ gems: currentGems + quest.reward_gems })
+        .eq('user_id', userId);
 
-    // 3. Tandai Claimed
-    await supabase.from('daily_quests').update({ is_claimed: true }).eq('id', questId);
+    await supabase
+        .from('daily_quests')
+        .update({ is_claimed: true })
+        .eq('id', questId);
 
     revalidatePath('/kaizen');
+    revalidatePath('/');        // <-- tambah ini biar GemCounter refresh
+    revalidatePath('/homeDashboard'); // <-- dan ini
     return { success: true, gems: quest.reward_gems };
 }
 
 // 4. REROLL MISSION (Bayar Gem)
+// SESUDAH
 export async function rerollQuest(questId: string) {
     const { userId } = await auth();
     if (!userId) return { success: false, message: "Unauthorized" };
 
-    // --- PROTEKSI SPAM REROLL ---
     const { success } = await ratelimit.limit(`reroll_quest_${userId}`);
     if (!success) return { success: false, message: "Tunggu sebentar sebelum reroll lagi." };
-    // ----------------------------
 
-    // Bayar 2 Gem buat ganti misi
     const paid = await payGems(2);
     if (!paid) return { success: false, message: "Gem kurang buat Reroll!" };
 
-    // Hapus quest lama
     await supabase.from('daily_quests').delete().eq('id', questId);
 
-    // Karena satu hilang, next refresh halaman bakal trigger generate ulang? 
-    // Enggak, karena logic 'getDailyQuests' kita cek existing.
-    // Jadi kita harus inject 1 quest baru manual disini atau force regenerate partial.
-    // Biar gampang: Kita hapus SAJA, nanti UI minta user refresh atau kita insert dummy baru.
-
-    // Kita insert 1 quest baru acak
     const newTypes = ['INSIGHT', 'FOCUS', 'REVIEW'];
     const randomType = newTypes[Math.floor(Math.random() * newTypes.length)];
 
-    await supabase.from('daily_quests').insert({
+    const { error } = await supabase.from('daily_quests').insert({
         user_id: userId,
         date: new Date().toISOString().split('T')[0],
         title: `Misi Reroll: Lakukan 1 ${randomType}`,
         type: randomType,
         target_count: 1,
+        current_count: 0,      // <-- tambah ini
         reward_gems: 3,
-        reward_xp: 50
+        reward_xp: 50,
+        is_completed: false,   // <-- tambah ini
+        is_claimed: false      // <-- tambah ini
     });
+
+    if (error) return { success: false, message: error.message };
 
     revalidatePath('/kaizen');
     return { success: true };
