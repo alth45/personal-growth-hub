@@ -160,7 +160,7 @@ export default function ProgressCard({ data }: { data: any }) {
                     Captured Insights
                 </div>
                 <div className="space-y-2">
-                    {data.insights?.slice(0, 2).map((insight: any) => (
+                    {data.insights?.slice(0, 1).map((insight: any) => (
                         <div key={insight.id} className="text-xs p-3 bg-zinc-50 dark:bg-zinc-800/30 rounded-xl border border-zinc-100 dark:border-zinc-800 italic text-zinc-600 dark:text-zinc-400 animate-in fade-in slide-in-from-bottom-1">
                             "{insight.content}"
                         </div>

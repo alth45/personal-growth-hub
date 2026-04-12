@@ -1,115 +1,240 @@
+// app/actions/analytics.ts
 "use server"
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { supabase } from '../lib/supabase'; // Pastikan path sesuai (@/lib atau ../lib)
+import { supabase } from '../lib/supabase';
 import { auth } from '@clerk/nextjs/server';
-
-// SECURITY IMPORTS
-import { ratelimit } from '../lib/ratelimit'; // Satpam Spam
-import { payGems } from '../actions/economy'; // Kasir
+import { ratelimit } from '../lib/ratelimit';
+import { payGems } from '../actions/economy';
+import { GEM_PRICES, RATE_LIMITS } from '../lib/constants';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
 
-export async function generateGrowthReport() {
-  const { userId } = await auth();
-  if (!userId) throw new Error("Unauthorized");
+type AnalyticsResponse = {
+    success?: boolean;
+    error?: string;
+    data?: any;
+};
 
-  // --- LAYER 1: RATE LIMITING (SATPAM) ---
-  // Mencegah user/bot nembak API ini berkali-kali dalam hitungan detik
-  const { success } = await ratelimit.limit(`growth_report_${userId}`);
+export async function generateGrowthReport(): Promise<AnalyticsResponse> {
+    try {
+        // --- LAYER 1: AUTHENTICATION ---
+        const { userId } = await auth();
+        if (!userId) {
+            return { error: "Unauthorized: Harap login dulu" };
+        }
 
-  if (!success) {
-    return { error: "Sabar bro! Terlalu banyak request. Tunggu 1 menit lagi." };
+        // --- LAYER 2: RATE LIMITING ---
+        const { success: rateLimitOk } = await ratelimit.limit(`growth_report_${userId}`);
+
+        if (!rateLimitOk) {
+            return {
+                error: "Sabar bro! Terlalu banyak request. Tunggu 1 menit lagi."
+            };
+        }
+
+        // --- LAYER 3: DATA VALIDATION ---
+        const { data: projects, error: fetchError } = await supabase
+            .from('projects')
+            .select(`
+                id,
+                title,
+                status,
+                created_at,
+                insights (
+                    id,
+                    content,
+                    created_at
+                )
+            `)
+            .eq('user_id', userId)
+            .order('created_at', { ascending: true });
+
+        if (fetchError) {
+            console.error("Error fetching projects:", fetchError);
+            return { error: "Gagal mengambil data projects" };
+        }
+
+        if (!projects || projects.length === 0) {
+            return {
+                error: "Data kosong. Buat minimal 1 Project & Insight dulu sebelum analisa."
+            };
+        }
+
+        // Cek apakah insight-nya beneran ada isinya
+        const hasInsights = projects.some(p => p.insights && p.insights.length > 0);
+        if (!hasInsights) {
+            return {
+                error: "Project ada, tapi Insight kosong. Tulis insight dulu!"
+            };
+        }
+
+        // --- LAYER 4: PAYMENT ---
+        const COST = GEM_PRICES.GROWTH_REPORT;
+        const isPaid = await payGems(COST);
+
+        if (!isPaid) {
+            return {
+                error: `Gem tidak cukup! Analisa Growth butuh ${COST} Gems.`
+            };
+        }
+
+        // --- LAYER 5: AI EXECUTION ---
+        const historyText = projects.map(p => `
+Project: ${p.title} (${p.status}) - Dimulai: ${new Date(p.created_at).toLocaleDateString('id-ID')}
+Insights:
+${p.insights.map((i: any) => `- [${new Date(i.created_at).toLocaleDateString('id-ID')}] ${i.content}`).join('\n')}
+        `).join('\n\n');
+
+        const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+
+        const prompt = `
+Bertindaklah sebagai Mentor Karir dan Spesialis Pembelajaran yang objektif dan analitis.
+Analisa data history belajar user di bawah ini dengan mendalam.
+
+Data User:
+${historyText}
+
+Tugasmu adalah memberikan report JSON dengan struktur berikut (HANYA JSON, tanpa markdown code block):
+{
+  "consistencyScore": (0-100),
+  "consistencyAnalysis": "Penjelasan singkat apakah user belajar lurus/fokus atau melompat-lompat random. Maksimal 2 kalimat.",
+  "depthLevel": "Surface" | "Intermediate" | "Deep",
+  "depthAnalysis": "Apakah insight user makin mendalam kompleksitasnya seiring waktu? Maksimal 2 kalimat.",
+  "connections": [
+    "Koneksi unik antara insight di Project A dengan Project B (jika ada hubungan topik)"
+  ],
+  "recommendation": "Satu saran konkret untuk step belajar selanjutnya. Maksimal 2 kalimat.",
+  "graphData": {
+    "nodes": [
+      {
+        "id": "1",
+        "label": "Judul Singkat max 5 kata",
+        "fullContent": "Isi lengkap dari insight",
+        "project": "Nama Project",
+        "val": 10,
+        "category": "nama_project"
+      }
+    ],
+    "links": [
+      {
+        "source": "1",
+        "target": "2",
+        "label": "Hubungan singkat antar materi",
+        "value": 1
+      }
+    ]
   }
+}
 
-  // --- LAYER 2: PRE-VALIDATION (CEK KELAYAKAN) ---
-  // Kita ambil data dulu. Kalau kosong, JANGAN suruh bayar. Kasihan user.
-  const { data: projects } = await supabase
-    .from('projects')
-    .select(`
-      title, 
-      status, 
-      created_at,
-      insights (content, created_at)
-    `)
-    .eq('user_id', userId)
-    .order('created_at', { ascending: true });
+PENTING:
+- nodes HARUS diambil dari insight NYATA user, bukan dibuat-buat
+- Minimal 5 nodes, maksimal 15 nodes
+- links harus menunjukkan hubungan konseptual yang benar-benar ada
+- category pada nodes harus sama dengan nama project (lowercase, no spaces)
+- Return HANYA JSON, tidak boleh ada teks lain
+`;
 
-  if (!projects || projects.length === 0) {
-    return { error: "Data kosong. Buat minimal 1 Project & Insight dulu sebelum analisa." };
-  }
+        const result = await model.generateContent(prompt);
+        const textResponse = result.response.text();
 
-  // Cek apakah insight-nya beneran ada isinya (bukan project kosong doang)
-  const hasInsights = projects.some(p => p.insights && p.insights.length > 0);
-  if (!hasInsights) {
-    return { error: "Project ada, tapi Insight kosong. Tulis insight dulu!" };
-  }
+        // Clean JSON response
+        const cleanJson = textResponse
+            .replace(/```json/g, '')
+            .replace(/```/g, '')
+            .trim();
 
-  // --- LAYER 3: ECONOMY (KASIR) ---
-  // Karena validasi data lolos, sekarang saatnya bayar.
-  // Kita charge 5 Gems karena ini fitur premium.
-  const COST = 5;
-  const isPaid = await payGems(COST);
+        let parsedData;
+        try {
+            parsedData = JSON.parse(cleanJson);
+        } catch (parseError) {
+            console.error("JSON Parse Error:", parseError);
+            console.error("Raw Response:", textResponse);
+            return {
+                error: "AI response tidak valid. Silakan coba lagi."
+            };
+        }
 
-  if (!isPaid) {
-    return { error: `Gem tidak cukup! Analisa Growth butuh ${COST} Gems.` };
-  }
+        // Validate required fields
+        if (!parsedData.consistencyScore ||
+            !parsedData.depthLevel ||
+            !parsedData.recommendation ||
+            !parsedData.graphData) {
+            return {
+                error: "AI response tidak lengkap. Silakan coba lagi."
+            };
+        }
 
-  // --- LAYER 4: EXECUTE AI (INTI PROGRAM) ---
-  // Data sudah ada, Gem sudah dibayar, gaspoll ke Gemini.
+        return {
+            success: true,
+            data: parsedData
+        };
 
-  const historyText = projects.map(p => `
-    Project: ${p.title} (${p.status}) - Dimulai: ${p.created_at}
-    Insights:
-    ${p.insights.map((i: any) => `- [${i.created_at}] ${i.content}`).join('\n')}
-  `).join('\n\n');
+    } catch (error) {
+        console.error("AI Error:", error);
 
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" }); // Update ke model terbaru jika tersedia
+        // Log error details for debugging
+        if (error instanceof Error) {
+            console.error("Error Message:", error.message);
+            console.error("Error Stack:", error.stack);
+        }
 
-  const prompt = `
-    Bertindaklah sebagai Mentor Karir dan Spesialis Pembelajaran.
-    Analisa data history belajar user di bawah ini.
-
-    Data User:
-    ${historyText}
-
-    Tugasmu adalah memberikan report JSON dengan struktur berikut (tanpa markdown code block):
-    {
-      "consistencyScore": (0-100),
-      "consistencyAnalysis": "Penjelasan singkat apakah user belajar lurus/fokus atau melompat-lompat random.",
-      "depthLevel": "Surface" | "Intermediate" | "Deep",
-      "depthAnalysis": "Apakah insight user makin mendalam kompleksitasnya seiring waktu?",
-      "connections": [
-        "Sebutkan 1 koneksi unik antara insight di Project A dengan Project B (jika ada hubungan topik)",
-        "Sebutkan koneksi lain..."
-      ],
-      "recommendation": "Satu saran konkret untuk step belajar selanjutnya."
+        return {
+            error: "AI sedang sibuk atau terjadi kesalahan. Coba lagi nanti."
+        };
     }
-      
-    Tambahkan property "graphData" dalam JSON dengan struktur:
-    {
-      "nodes": [
-        { "id": "1", "label": "Judul Singkat", "fullContent": "Isi lengkap", "project": "Nama Project", "val": 10 }
-      ],
-      "links": [
-        { "source": "1", "target": "2", "label": "Hubungan antar materi" }
-      ]
+}
+
+// Helper function untuk get user analytics stats
+export async function getUserAnalyticsStats() {
+    try {
+        const { userId } = await auth();
+        if (!userId) return null;
+
+        const { data: profile } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('user_id', userId)
+            .single();
+
+        const { data: projects, error: projectsError } = await supabase
+            .from('projects')
+            .select('id, status, created_at')
+            .eq('user_id', userId);
+
+        if (projectsError) {
+            console.error("Error fetching projects stats:", projectsError);
+            return null;
+        }
+
+        const { data: insights, error: insightsError } = await supabase
+            .from('insights')
+            .select('id, created_at, projects!inner(user_id)')
+            .eq('projects.user_id', userId);
+
+        if (insightsError) {
+            console.error("Error fetching insights stats:", insightsError);
+            return null;
+        }
+
+        const stats = {
+            level: profile?.level || 1,
+            xp: profile?.xp || 0,
+            gems: profile?.gems || 0,
+            totalProjects: projects?.length || 0,
+            activeProjects: projects?.filter(p => p.status === 'ongoing').length || 0,
+            completedProjects: projects?.filter(p => p.status === 'completed').length || 0,
+            totalInsights: insights?.length || 0,
+            insightsThisWeek: insights?.filter(i => {
+                const weekAgo = new Date();
+                weekAgo.setDate(weekAgo.getDate() - 7);
+                return new Date(i.created_at) > weekAgo;
+            }).length || 0,
+        };
+
+        return stats;
+
+    } catch (error) {
+        console.error("Error in getUserAnalyticsStats:", error);
+        return null;
     }
-    Pastikan nodes diambil dari insight nyata user.
-  `;
-
-  try {
-    const result = await model.generateContent(prompt);
-    const textResponse = result.response.text();
-
-    const cleanJson = textResponse.replace(/```json/g, '').replace(/```/g, '').trim();
-
-    // Return data sukses
-    return { success: true, data: JSON.parse(cleanJson) };
-
-  } catch (error) {
-    console.error("AI Error:", error);
-    // Note: Kalau error di sini, Gem user udah terpotong. 
-    // Di sistem bank beneran harus ada 'refund', tapi buat MVP ini cukup.
-    return { error: "AI sedang sibuk. Coba lagi nanti." };
-  }
 }
